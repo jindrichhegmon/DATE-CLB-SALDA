@@ -15,6 +15,7 @@ Helios004 = Datec), trvalé příkazy z CLB1. Bez Make, Softr i exportů do Exce
 |---|---|---|
 | Faktury dodavatelů | Helios `dbo.TabSaldo` skupina 110 + `dbo.TabCisOrg` | `Saldo_Ucet <> 0`, `CisloOrg > 0`, bez prahu částky; Saldo_Ucet = MD − Dal (u dodavatelů záporné) |
 | Odběratelé | Helios `dbo.TabSaldo` skupina 210 + `dbo.TabCisOrg` | po/ve splatnosti podle `DatumSplatno` a dnešního data |
+| Nezpracované bankovní výpisy | Helios `dbo.TabBankVypisH` (`Stav = 0`) + `dbo.TabBankVypisR`, posledních 120 dní | položka salda se žlutě podbarví „platba nejspíš odešla / přišla, výpis zatím není zpracovaný“, když je na nezpracovaném výpisu pohyb správným směrem se stejnou částkou a stejným VS (= párovací znak) nebo protistranou; částka v saldu zůstává, dokud účetní výpis nezpracuje |
 | Trvalé příkazy | CLB1 `dbo.Salda_TrvalePrikazy` | `sql/001_trvale_prikazy.sql`; kladná částka = výdaj, záporná = příjem |
 
 Helios se jen čte (login s právem čtení), zapisuje se pouze do tabulky trvalých příkazů v CLB1.
