@@ -149,6 +149,7 @@
       <h2>Všechny položky</h2>
       <div class="toolbar">
         <div class="seg" id="dodType"><button data-v="all" aria-pressed="true">Vše</button><button data-v="TP" aria-pressed="false">Trvalé příkazy</button><button data-v="SA" aria-pressed="false">Faktury</button><button data-v="PR" aria-pressed="false">Příjmy</button></div>
+        <label title="Skryje žlutě označené faktury, jejichž platba je už na bankovním výpisu, který účetní ještě nezpracovala"><input type="checkbox" id="dodSkryt" class="skrytZapl"> Skrýt už zaplacené</label>
         <input type="search" id="dodSearch" class="grow" placeholder="Hledat dodavatele…" aria-label="Hledat">
       </div>
       <div class="table-scroll"><table><thead><tr><th>Splatnost</th><th class="firmCol">Firma</th><th>Položka</th><th>Typ</th><th class="num">Částka</th></tr></thead><tbody id="dodBody"></tbody><tfoot id="dodFoot"></tfoot></table></div>
@@ -171,6 +172,7 @@
       <h2>Všechny položky</h2>
       <div class="toolbar">
         <div class="seg" id="odbType"><button data-v="all" aria-pressed="true">Vše</button><button data-v="PO" aria-pressed="false">Po splatnosti</button><button data-v="OK" aria-pressed="false">Ve splatnosti</button></div>
+        <label title="Skryje žlutě označené pohledávky, jejichž platba už přišla na bankovní výpis, který účetní ještě nezpracovala"><input type="checkbox" id="odbSkryt" class="skrytZapl"> Skrýt už zaplacené</label>
         <input type="search" id="odbSearch" class="grow" placeholder="Hledat odběratele…" aria-label="Hledat">
       </div>
       <div class="table-scroll"><table><thead><tr><th>Splatnost</th><th class="firmCol">Firma</th><th>Odběratel</th><th>Stav</th><th class="num">Částka</th></tr></thead><tbody id="odbBody"></tbody><tfoot id="odbFoot"></tfoot></table></div>
@@ -306,6 +308,7 @@ const state = {
   tab: "dod",
   data: null,          // { faktury, odberatele, tp, generovano }
   loadedAt: null,
+  skrytZapl: store.get("salda.skrytZapl") === "1",  // zatržítko „Skrýt už zaplacené“ (sdílí Dodavatelé i Odběratelé)
   dod: { firma: "centrum", preset: "m2", from: null, to: null, type: "all", q: "" },
   odb: { firma: "centrum", noIns: false, from: null, to: null, type: "all", q: "" },
   tp: { firma: "centrum", editing: null, adding: null, confirm: null, busy: false }
@@ -424,7 +427,7 @@ function renderDod() {
     amount: i.amount, kind: i.kind })), i => KIND[i.kind].color);
   for (const th of document.querySelectorAll("#tab-dod .firmCol")) th.hidden = !both;
   const q = state.dod.q.trim().toLowerCase();
-  const list = items.filter(i => (state.dod.type === "all" || i.kind === state.dod.type) && (!q || i.name.toLowerCase().includes(q)));
+  const list = items.filter(i => (state.dod.type === "all" || i.kind === state.dod.type) && (!q || i.name.toLowerCase().includes(q)) && !(state.skrytZapl && i.platba));
   rows($("dodBody"), list, (i) => {
     const tr = el("tr", i.platba ? "zaplaceno" : null); tr.appendChild(el("td", "date", fmtDate(i.due)));
     if (both) tr.appendChild(el("td", "muted", FIRMA[i.firma]));
@@ -444,6 +447,14 @@ seg("dodFirma", v => { state.dod.firma = v; renderDod(); });
 seg("dodType", v => { state.dod.type = v; renderDod(); });
 seg("dodRange", v => { state.dod.preset = v; [state.dod.from, state.dod.to] = presetRange(v); $("dodFrom").value = state.dod.from; $("dodTo").value = state.dod.to; renderDod(); });
 $("dodSearch").addEventListener("input", e => { state.dod.q = e.target.value; renderDod(); });
+for (const c of document.querySelectorAll(".skrytZapl")) {
+  c.checked = state.skrytZapl;
+  c.addEventListener("change", e => {
+    state.skrytZapl = e.target.checked; store.set("salda.skrytZapl", state.skrytZapl ? "1" : "0");
+    for (const x of document.querySelectorAll(".skrytZapl")) x.checked = state.skrytZapl;
+    renderDod(); renderOdb();
+  });
+}
 for (const id of ["dodFrom", "dodTo"]) $(id).addEventListener("change", () => { const f = $("dodFrom").value, t = $("dodTo").value; if (!f || !t || f > t) return; state.dod.from = f; state.dod.to = t; for (const b of document.querySelectorAll("#dodRange button")) b.setAttribute("aria-pressed", "false"); renderDod(); });
 
 /* ===================== Odběratelé ===================== */
@@ -479,7 +490,7 @@ function renderOdb() {
   bars("odbBars", items.slice().sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).slice(0, 8).map(i => ({ label: (both ? FIRMA[i.firma] + " · " : "") + i.name, amount: i.amount, kind: i.kind })), i => i.kind === "PO" ? "var(--po)" : "var(--ok)");
   for (const th of document.querySelectorAll("#tab-odb .firmCol")) th.hidden = !both;
   const q = state.odb.q.trim().toLowerCase();
-  const list = items.filter(i => (state.odb.type === "all" || i.kind === state.odb.type) && (!q || i.name.toLowerCase().includes(q)));
+  const list = items.filter(i => (state.odb.type === "all" || i.kind === state.odb.type) && (!q || i.name.toLowerCase().includes(q)) && !(state.skrytZapl && i.platba));
   rows($("odbBody"), list, (i) => {
     const tr = el("tr", i.platba ? "zaplaceno" : null); tr.appendChild(el("td", "date", fmtDate(i.due)));
     if (both) tr.appendChild(el("td", "muted", FIRMA[i.firma]));
@@ -793,7 +804,7 @@ if (window.DATEC_PORTAL && window.DATEC_PORTAL.maVstupenku()) startApp();
 <script>
 /* ---- verze aplikace: web (tato stránka) × server na VPS (/api/health) ---- */
 (function () {
-  var WEB_VERZE = "1.4.0", WEB_DATUM = "14. 12. 2026";
+  var WEB_VERZE = "1.4.1", WEB_DATUM = "14. 12. 2026";
   var f = document.querySelector('footer.jhn-copyright');
   if (!f) { f = document.createElement('footer'); f.className = 'jhn-copyright'; f.style.cssText = 'margin-top:2rem;padding:1rem 0;text-align:center;font-size:.75rem;opacity:.55'; document.body.appendChild(f); }
   var el = document.createElement('div');
