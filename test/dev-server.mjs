@@ -21,6 +21,8 @@ const saldo = {
   helios004: { '110': [{ nazev: 'Pražská energetika, a.s.', saldo: -13037, splatnost: d(10), corg: 5, parovaci: '19160850' }],
                '210': [{ nazev: 'Centrum pro léčbu bolesti', saldo: 31500, splatnost: d(30), corg: 2, parovaci: null }] },
 };
+// nezpracovaný bankovní výpis Centra: platba Lékárně Baťov a příjem od paní Popovské (položky se označí „platba nejspíš odešla / přišla“)
+const nezpracovane = [{ datum: d(-2), vypis: 341, smer: 1, castka: 21703.52, vs: '26009', nazev: '' }, { datum: d(-1), vypis: 342, smer: 2, castka: 3500, vs: '', nazev: 'POPOVSKA LENKA' }];
 const vypisy = [
   { id: 65, klic: 'OLIN', typ: 'V', datum: '2026-08-05', castka: 61, mena: 'EUR', castka_czk: 1475.59, nazev_banka: 'Olin', nazev_ucto: 'OLIVENET NETWORK S.L.U.', zprava: '', popis: '', vs: '', ucet: '107-6522280297/0100', stav: 2 },
   { id: 59, klic: 'OLIN', typ: 'V', datum: '2026-07-16', castka: 61, mena: 'EUR', castka_czk: 1475.9, nazev_banka: 'Olin', nazev_ucto: 'OLIVENET NETWORK S.L.U.', zprava: '', popis: '', vs: '', ucet: '107-6522280297/0100', stav: 2 },
@@ -42,6 +44,7 @@ function vypisyMock(params) {
 }
 const helios = (name) => ({
   async query(sqlText, params) {
+    if (/h\.Stav = 0/.test(sqlText)) return name === 'Helios005' ? nezpracovane : [];
     if (/FROM dbo\.TabBankVypisR/.test(sqlText)) return name === 'Helios004' ? vypisyMock(params) : [];
     if (/SELECT DB_NAME\(\)/.test(sqlText)) return [{ db: name, server: 'MOCK', login: 'ro' }];
     if (/SELECT COUNT\(\*\)/.test(sqlText)) return [{ n: 10, otevrenych: saldo[name.toLowerCase()][params.skupina].length }];

@@ -8,6 +8,10 @@
  *     + dbo.TabCisOrg (název organizace). Skupina 110 = dodavatelé tuzemsko, 210 = odběratelé tuzemsko.
  *     Neuhrazená položka = Saldo_Ucet <> 0 (Saldo_Ucet = MD − Dal, u dodavatelů záporné). Bez prahu částky.
  *     Řádky bez organizace (CisloOrg <= 0, souhrnné/počáteční zůstatky) se vynechávají.
+ *   Nezpracované bankovní výpisy (jen čtení) – dbo.TabBankVypisH (Stav = 0) + dbo.TabBankVypisR stejného Heliosu:
+ *     platba už je na výpisu, ale účetní výpis ještě nezpracovala, takže v TabSaldo faktura pořád svítí jako neuhrazená.
+ *     Položka salda se označí `platba` (datum, číslo výpisu), když na nezpracovaném výpisu je pohyb správným směrem
+ *     (výdaj u dodavatelů, příjem u odběratelů) se stejnou částkou a se stejným VS (= párovací znak) nebo stejnou protistranou.
  *   Trvalé příkazy a pravidelné příjmy – CLB1: dbo.Salda_TrvalePrikazy (sql/001_trvale_prikazy.sql)
  */
 
@@ -30,6 +34,17 @@ const SALDO_SQL = `
   WHERE s.CisloSalSk = @skupina AND s.Saldo_Ucet <> 0 AND s.CisloOrg > 0
   ORDER BY s.DatumSplatno, o.Nazev`;
 
+/** Pohyby na bankovních výpisech, které účetní ještě nezpracovala (hlavička výpisu Stav = 0), za posledních @dni dní.
+ *  KodUctovani 1 = výdaj, 2 = příjem. */
+export const NEZPRACOVANE_SQL = `
+  SELECT CONVERT(char(10), r.DatumSplatnosti, 23) AS datum, h.CisloVypisu AS vypis, r.KodUctovani AS smer, r.Castka AS castka,
+         LTRIM(RTRIM(ISNULL(r.NazevOrg, N''))) AS nazev, LTRIM(RTRIM(ISNULL(r.VariabilniSymbol, ''))) AS vs
+  FROM dbo.TabBankVypisR r JOIN dbo.TabBankVypisH h ON h.ID = r.IDHlava
+  WHERE h.Stav = 0 AND r.DatumSplatnosti >= DATEADD(day, -@dni, CAST(GETDATE() AS date))
+  ORDER BY r.DatumSplatnosti, h.CisloVypisu`;
+const NEZPRACOVANE_DNI = 120;
+const SMER = { '110': 1, '210': 2 };
+
 const tpSql = `
   SELECT Id AS id, Firma AS firma, Popis AS popis, Frekvence AS frekvence, Castka AS castka,
          CONVERT(char(10), DatumPlatby, 23) AS datum, Zmeneno AS zmeneno
@@ -46,9 +61,55 @@ export function firmaKey(v) {
   return k;
 }
 
+/** Párovací znak / VS bez úvodních nul a mezer */
+const vsKey = (v) => String(v ?? '').replace(/\s+/g, '').replace(/^0+/, '');
+/** Název protistrany pro porovnání: bez diakritiky, titulů, právních forem a interpunkce */
+const PRAVNI = /\b(ING|MGR|MUDR|JUDR|PHDR|RNDR|BC|DIS|SRO|SPOL|S R O|AS|A S|ZS|Z S|VOS|OPS|SE|ZP|ZPR)\b/g;
+const slova = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+  .replace(/[^A-Z0-9]+/g, ' ').replace(PRAVNI, ' ').trim().split(/\s+/).filter(Boolean);
+export const nazevKey = (s) => slova(s).join('');
+/** Stejná protistrana: jeden název začíná druhým (banka názvy zkracuje), nebo stejná slova v jiném pořadí (PŘÍJMENÍ JMÉNO) */
+const stejnyNazev = (a, b) => {
+  const x = nazevKey(a), y = nazevKey(b);
+  if (x.length < 5 || y.length < 5) return false;
+  if (x.startsWith(y) || y.startsWith(x)) return true;
+  const sa = slova(a).sort().join(' '), sb = slova(b).sort().join(' ');
+  return sa.includes(' ') && sa === sb;
+};
+const centy = (v) => Math.round(Math.abs(Number(v) || 0) * 100);
+
+/**
+ * Označí položky salda, ke kterým je platba na nezpracovaném výpisu. Každý pohyb z výpisu se použije jen jednou;
+ * přednost má shoda VS, pak shoda protistrany. Vrací nové pole (položky se shodou mají `platba`).
+ */
+export function oznacPlatby(polozky, pohyby, skupina) {
+  const smer = SMER[skupina];
+  const volne = pohyby.filter(p => Number(p.smer) === smer).map(p => ({ ...p, c: centy(p.castka), v: vsKey(p.vs) }));
+  const out = polozky.map(r => ({ ...r }));
+  const prirad = (shoda) => {
+    for (const r of out) {
+      if (r.platba || !r.castka || (smer === 1 ? r.castka > 0 : r.castka < 0)) continue; // přeplatky a dobropisy ne
+      const c = centy(r.castka);
+      const i = volne.findIndex(p => p.c === c && shoda(r, p));
+      if (i < 0) continue;
+      const p = volne.splice(i, 1)[0];
+      r.platba = { datum: p.datum || null, vypis: p.vypis == null ? null : Number(p.vypis), vs: p.vs || null, nazev: p.nazev || null };
+    }
+  };
+  prirad((r, p) => !!p.v && p.v === vsKey(r.parovaci));
+  prirad((r, p) => stejnyNazev(r.nazev, p.nazev));
+  return out;
+}
+
 async function saldo(dbs, skupina) {
   const out = {};
-  for (const [key, f] of Object.entries(FIRMY)) out[key] = (await dbs[f.helios].query(SALDO_SQL, { skupina })).map(saldoRow);
+  for (const [key, f] of Object.entries(FIRMY)) {
+    const polozky = (await dbs[f.helios].query(SALDO_SQL, { skupina })).map(saldoRow);
+    let pohyby = [];
+    try { pohyby = await dbs[f.helios].query(NEZPRACOVANE_SQL, { dni: NEZPRACOVANE_DNI }); }
+    catch (e) { console.error('[salda] nezpracované výpisy', f.helios, e.originalError?.message || e.message); }
+    out[key] = oznacPlatby(polozky, pohyby, skupina);
+  }
   return out;
 }
 
