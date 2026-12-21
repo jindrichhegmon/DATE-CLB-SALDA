@@ -84,6 +84,17 @@
   .typ .key { margin-right: 6px; }
   .platba { display: block; font-size: 12px; color: var(--ink-2); white-space: normal; }
   tr.zaplaceno td { background: var(--warn); }
+  /* ---------- zatrhávání položek a mezisoučet ---------- */
+  th.chk, td.chk { width: 30px; padding-right: 0; text-align: center; }
+  td.chk input, th.chk input { width: 16px; height: 16px; margin: 1px 0 0; cursor: pointer; accent-color: var(--accent); }
+  tr.vybrano td { background: var(--wash-tp); }
+  tr.vybrano.zaplaceno td { background: linear-gradient(var(--wash-tp), var(--wash-tp)), var(--warn); }
+  tfoot tr.mezisoucet td { color: var(--accent); }
+  .selbar { position: sticky; bottom: 10px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 10px 0 0;
+    background: var(--card); border: 1px solid var(--accent); border-radius: 11px; padding: 9px 12px; box-shadow: var(--shadow); font-size: 13px; }
+  .selbar strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+  .selbar .det { color: var(--ink-2); font-size: 12px; }
+  .selbar .btn { padding: 4px 10px; font-size: 12.5px; }
   .empty { color: var(--ink-3); text-align: center; padding: 18px; }
   .act { white-space: nowrap; text-align: right; }
   .act button { appearance: none; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 12.5px; cursor: pointer; padding: 2px 4px; }
@@ -112,7 +123,7 @@
   .es-mini[disabled] { opacity: .5; cursor: default; }
   .es-table td.inc { font-weight: 500; }
   @media print {
-    header.top, nav.tabs, .toolbar, .es-mini, .notice, footer.jhn-copyright { display: none !important; }
+    header.top, nav.tabs, .toolbar, .es-mini, .notice, footer.jhn-copyright, .selbar, .chk { display: none !important; }
     .card { border: 0; box-shadow: none; padding: 0; }
   }
   [hidden] { display: none !important; }
@@ -152,7 +163,8 @@
         <label title="Skryje žlutě označené faktury, jejichž platba je už na bankovním výpisu, který účetní ještě nezpracovala"><input type="checkbox" id="dodSkryt" class="skrytZapl"> Skrýt už zaplacené</label>
         <input type="search" id="dodSearch" class="grow" placeholder="Hledat dodavatele…" aria-label="Hledat">
       </div>
-      <div class="table-scroll"><table><thead><tr><th>Splatnost</th><th class="firmCol">Firma</th><th>Položka</th><th>Typ</th><th class="num">Částka</th></tr></thead><tbody id="dodBody"></tbody><tfoot id="dodFoot"></tfoot></table></div>
+      <div class="table-scroll"><table><thead><tr><th class="chk"><input type="checkbox" id="dodAll" title="Zatrhnout / odtrhnout všechny zobrazené položky" aria-label="Zatrhnout vše"></th><th>Splatnost</th><th class="firmCol">Firma</th><th>Položka</th><th>Typ</th><th class="num">Částka</th></tr></thead><tbody id="dodBody"></tbody><tfoot id="dodFoot"></tfoot></table></div>
+      <div class="selbar" id="dodSel" hidden></div>
     </div>
   </section>
 
@@ -175,7 +187,8 @@
         <label title="Skryje žlutě označené pohledávky, jejichž platba už přišla na bankovní výpis, který účetní ještě nezpracovala"><input type="checkbox" id="odbSkryt" class="skrytZapl"> Skrýt už zaplacené</label>
         <input type="search" id="odbSearch" class="grow" placeholder="Hledat odběratele…" aria-label="Hledat">
       </div>
-      <div class="table-scroll"><table><thead><tr><th>Splatnost</th><th class="firmCol">Firma</th><th>Odběratel</th><th>Stav</th><th class="num">Částka</th></tr></thead><tbody id="odbBody"></tbody><tfoot id="odbFoot"></tfoot></table></div>
+      <div class="table-scroll"><table><thead><tr><th class="chk"><input type="checkbox" id="odbAll" title="Zatrhnout / odtrhnout všechny zobrazené položky" aria-label="Zatrhnout vše"></th><th>Splatnost</th><th class="firmCol">Firma</th><th>Odběratel</th><th>Stav</th><th class="num">Částka</th></tr></thead><tbody id="odbBody"></tbody><tfoot id="odbFoot"></tfoot></table></div>
+      <div class="selbar" id="odbSel" hidden></div>
     </div>
   </section>
 
@@ -303,14 +316,20 @@ const api = {
   }
 };
 
+/* ---------- zatržené položky (pamatují se v prohlížeči, zvlášť Dodavatelé a Odběratelé) ---------- */
+function nactiVyber(sekce) { try { const a = JSON.parse(store.get("salda.vyber." + sekce) || "[]"); return new Set(Array.isArray(a) ? a : []); } catch (e) { return new Set(); } }
+function ulozVyber(sekce) { store.set("salda.vyber." + sekce, JSON.stringify([...state[sekce].vyber])); }
+/* stabilní klíč položky: faktura = firma + organizace + párovací znak + splatnost + částka; trvalý příkaz = firma + id + termín */
+const klicPolozky = (i) => [i.firma, i.kind === "TP" || i.kind === "PR" ? "T" : "S", i.ref, i.due, Math.round(Math.abs(i.amount) * 100)].join("|");
+
 /* ---------- stav ---------- */
 const state = {
   tab: "dod",
   data: null,          // { faktury, odberatele, tp, generovano }
   loadedAt: null,
   skrytZapl: store.get("salda.skrytZapl") === "1",  // zatržítko „Skrýt už zaplacené“ (sdílí Dodavatelé i Odběratelé)
-  dod: { firma: "centrum", preset: "m2", from: null, to: null, type: "all", q: "" },
-  odb: { firma: "centrum", noIns: false, from: null, to: null, type: "all", q: "" },
+  dod: { firma: "centrum", preset: "m2", from: null, to: null, type: "all", q: "", vyber: nactiVyber("dod"), jenVybrane: false },
+  odb: { firma: "centrum", noIns: false, from: null, to: null, type: "all", q: "", vyber: nactiVyber("odb"), jenVybrane: false },
   tp: { firma: "centrum", editing: null, adding: null, confirm: null, busy: false }
 };
 
@@ -370,9 +389,54 @@ function bars(id, items, colorOf) {
 }
 function rows(tbody, list, renderRow, emptyText) {
   tbody.replaceChildren();
-  if (!list.length) { const tr = el("tr"); const td = el("td", "empty", emptyText); td.colSpan = 6; tr.appendChild(td); tbody.appendChild(tr); return; }
+  if (!list.length) { const tr = el("tr"); const td = el("td", "empty", emptyText); td.colSpan = 7; tr.appendChild(td); tbody.appendChild(tr); return; }
   for (const it of list) tbody.appendChild(renderRow(it));
 }
+
+/* ---------- zatrhávání: zatržítko v řádku, „zatrhnout vše“ v záhlaví a lišta s mezisoučtem ---------- */
+const RENDER = { dod: () => renderDod(), odb: () => renderOdb() };
+/* položky seznamu po filtrech (typ, hledání, Skrýt už zaplacené, Jen zatržené); doplní každé položce klíč */
+function viditelne(sekce, items) {
+  const st = state[sekce], q = st.q.trim().toLowerCase();
+  for (const i of items) i.key = klicPolozky(i);
+  return items.filter(i => (st.type === "all" || i.kind === st.type) && (!q || i.name.toLowerCase().includes(q)) && !(state.skrytZapl && i.platba) && (!st.jenVybrane || st.vyber.has(i.key)));
+}
+function chkCell(sekce, i, tr) {
+  const td = el("td", "chk"), c = el("input"); c.type = "checkbox"; c.checked = state[sekce].vyber.has(i.key);
+  c.setAttribute("aria-label", "Zatrhnout " + i.name); tr.classList.toggle("vybrano", c.checked);
+  c.addEventListener("change", () => { if (c.checked) state[sekce].vyber.add(i.key); else state[sekce].vyber.delete(i.key); ulozVyber(sekce); RENDER[sekce](); });
+  td.appendChild(c); return td;
+}
+/* klik kamkoli do řádku přepne zatržítko (ne při označování textu) */
+for (const id of ["dodBody", "odbBody"]) $(id).addEventListener("click", (e) => {
+  if (e.target.closest("input,button,a") || (window.getSelection && String(window.getSelection()))) return;
+  const tr = e.target.closest("tr"), c = tr && tr.querySelector("td.chk input"); if (c) c.click();
+});
+function selBar(sekce, sel, list, soucet, detail) {
+  const bar = $(sekce + "Sel"), all = $(sekce + "All"), st = state[sekce];
+  const vis = list.filter(i => st.vyber.has(i.key)).length;
+  all.checked = list.length > 0 && vis === list.length; all.indeterminate = vis > 0 && vis < list.length; all.disabled = !list.length;
+  bar.replaceChildren();
+  if (!sel.length) { bar.hidden = true; if (st.jenVybrane) { st.jenVybrane = false; RENDER[sekce](); } return; }
+  bar.hidden = false;
+  const lab = el("span", null, "Zatrženo " + pocet(sel.length, "položka", "položky", "položek") + " · mezisoučet" + (sekce === "dod" ? " výdajů " : " "));
+  lab.appendChild(el("strong", null, soucet)); bar.appendChild(lab);
+  const skryte = sel.length - vis;
+  const det = [detail, skryte ? "z toho " + skryte + " skryto filtrem" : null].filter(Boolean).join(" · ");
+  if (det) bar.appendChild(el("span", "det", det));
+  bar.appendChild(el("span", "grow"));
+  const jen = el("button", "btn toggle", "Jen zatržené"); jen.type = "button"; jen.setAttribute("aria-pressed", String(st.jenVybrane));
+  jen.title = "Zobrazit v seznamu jen zatržené položky";
+  jen.addEventListener("click", () => { st.jenVybrane = !st.jenVybrane; RENDER[sekce](); });
+  const zrus = el("button", "btn", "Zrušit zatržení"); zrus.type = "button";
+  zrus.addEventListener("click", () => { st.vyber.clear(); st.jenVybrane = false; ulozVyber(sekce); RENDER[sekce](); });
+  bar.append(jen, zrus);
+}
+for (const sekce of ["dod", "odb"]) $(sekce + "All").addEventListener("change", (e) => {
+  const st = state[sekce];
+  for (const i of viditelne(sekce, sekce === "dod" ? dodItems() : odbItems())) { if (e.target.checked) st.vyber.add(i.key); else st.vyber.delete(i.key); }
+  ulozVyber(sekce); RENDER[sekce]();
+});
 
 /* ===================== Dodavatelé ===================== */
 function presetRange(p) {
@@ -390,11 +454,11 @@ function dodItems() {
   for (const f of firms) {
     for (const r of (d.faktury && d.faktury[f]) || []) {
       if (!r.splatnost || !r.castka || r.splatnost < from || r.splatnost > to) continue;
-      out.push({ kind: "SA", name: r.nazev, amount: Math.abs(r.castka), due: r.splatnost, firma: f, freq: "", platba: r.platba || null });
+      out.push({ kind: "SA", name: r.nazev, amount: Math.abs(r.castka), due: r.splatnost, firma: f, freq: "", platba: r.platba || null, ref: (r.corg || "") + "/" + (r.parovaci || r.nazev) });
     }
     for (const r of (d.tp && d.tp[f]) || []) {
       if (!r.castka) continue;
-      for (const due of occurrences(r.datum, r.frekvence, tpFrom, to)) out.push({ kind: r.castka < 0 ? "PR" : "TP", name: r.popis, amount: Math.abs(r.castka), due, firma: f, freq: r.frekvence });
+      for (const due of occurrences(r.datum, r.frekvence, tpFrom, to)) out.push({ kind: r.castka < 0 ? "PR" : "TP", name: r.popis, amount: Math.abs(r.castka), due, firma: f, freq: r.frekvence, ref: "tp" + r.id });
     }
   }
   return out.sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : b.amount - a.amount);
@@ -426,10 +490,9 @@ function renderDod() {
     label: (both ? FIRMA[i.firma] + " · " : "") + i.name + (i.dues.length > 1 ? " · " + i.dues.length + "× (" + i.dues.map(d => fmtDate(d).replace(/ \d{4}$/, "")).join(", ") + ")" : ""),
     amount: i.amount, kind: i.kind })), i => KIND[i.kind].color);
   for (const th of document.querySelectorAll("#tab-dod .firmCol")) th.hidden = !both;
-  const q = state.dod.q.trim().toLowerCase();
-  const list = items.filter(i => (state.dod.type === "all" || i.kind === state.dod.type) && (!q || i.name.toLowerCase().includes(q)) && !(state.skrytZapl && i.platba));
+  const list = viditelne("dod", items);
   rows($("dodBody"), list, (i) => {
-    const tr = el("tr", i.platba ? "zaplaceno" : null); tr.appendChild(el("td", "date", fmtDate(i.due)));
+    const tr = el("tr", i.platba ? "zaplaceno" : null); tr.appendChild(chkCell("dod", i, tr)); tr.appendChild(el("td", "date", fmtDate(i.due)));
     if (both) tr.appendChild(el("td", "muted", FIRMA[i.firma]));
     const n = el("td", null, i.name); if (i.freq) n.appendChild(el("span", "muted", " · " + i.freq)); tr.appendChild(n);
     const t = el("td", "typ"); const k = el("span", "key"); k.style.background = i.platba ? PAID : KIND[i.kind].color; t.append(k, KIND[i.kind].label);
@@ -440,8 +503,17 @@ function renderDod() {
   }, "Žádné položky neodpovídají filtru.");
   const foot = $("dodFoot"); foot.replaceChildren();
   const exp = list.filter(i => i.kind !== "PR").reduce((s, i) => s + i.amount, 0), inc = list.filter(i => i.kind === "PR").reduce((s, i) => s + i.amount, 0);
-  const footRow = (label, val, cls) => { const tr = el("tr"); const a = el("td", null, label); a.colSpan = both ? 4 : 3; tr.append(a, el("td", "num" + (cls ? " " + cls : ""), val)); foot.appendChild(tr); };
+  const footRow = (label, val, cls, rowCls) => { const tr = el("tr", rowCls || null); const a = el("td", null, label); a.colSpan = both ? 5 : 4; tr.append(a, el("td", "num" + (cls ? " " + cls : ""), val)); foot.appendChild(tr); };
   if (list.length) { footRow("Výdaje celkem (" + list.filter(i => i.kind !== "PR").length + ")", czk.format(exp)); if (inc) { footRow("Příjmy celkem", "+" + czk.format(inc), "inc"); footRow("Bilance", (inc - exp >= 0 ? "+" : "") + czk.format(inc - exp), inc - exp >= 0 ? "inc" : ""); } }
+  /* mezisoučet zatržených: všechny zatržené položky v období a firmě, i když je zrovna skrývá hledání nebo filtr typu */
+  const sel = items.filter(i => state.dod.vyber.has(i.key));
+  const sExp = sel.filter(i => i.kind !== "PR").reduce((s, i) => s + i.amount, 0), sInc = sel.filter(i => i.kind === "PR").reduce((s, i) => s + i.amount, 0);
+  const nExp = sel.filter(i => i.kind !== "PR").length, nInc = sel.length - nExp, sBil = sInc - sExp;
+  if (sel.length) {
+    footRow("Mezisoučet zatržených výdajů (" + nExp + ")", czk.format(sExp), null, "mezisoucet");
+    if (nInc) { footRow("Mezisoučet zatržených příjmů (" + nInc + ")", "+" + czk.format(sInc), "inc", "mezisoucet"); footRow("Bilance zatržených", (sBil >= 0 ? "+" : "") + czk.format(sBil), sBil >= 0 ? "inc" : "", "mezisoucet"); }
+  }
+  selBar("dod", sel, list, czk.format(sExp), nInc ? "příjmy +" + czk.format(sInc) + " · bilance " + (sBil >= 0 ? "+" : "") + czk.format(sBil) : null);
 }
 seg("dodFirma", v => { state.dod.firma = v; renderDod(); });
 seg("dodType", v => { state.dod.type = v; renderDod(); });
@@ -467,7 +539,7 @@ function odbItems() {
     if (state.odb.noIns && /poji[šs][ťt]ovna/i.test(r.nazev)) continue;
     if (state.odb.from && r.splatnost < state.odb.from) continue;
     if (state.odb.to && r.splatnost > state.odb.to) continue;
-    out.push({ kind: r.splatnost < today() ? "PO" : "OK", name: r.nazev, amount: r.castka, due: r.splatnost, firma: f, platba: r.platba || null });
+    out.push({ kind: r.splatnost < today() ? "PO" : "OK", name: r.nazev, amount: r.castka, due: r.splatnost, firma: f, platba: r.platba || null, ref: (r.corg || "") + "/" + (r.parovaci || r.nazev) });
   }
   return out.sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : Math.abs(b.amount) - Math.abs(a.amount));
 }
@@ -489,10 +561,9 @@ function renderOdb() {
   const both = state.odb.firma === "both";
   bars("odbBars", items.slice().sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).slice(0, 8).map(i => ({ label: (both ? FIRMA[i.firma] + " · " : "") + i.name, amount: i.amount, kind: i.kind })), i => i.kind === "PO" ? "var(--po)" : "var(--ok)");
   for (const th of document.querySelectorAll("#tab-odb .firmCol")) th.hidden = !both;
-  const q = state.odb.q.trim().toLowerCase();
-  const list = items.filter(i => (state.odb.type === "all" || i.kind === state.odb.type) && (!q || i.name.toLowerCase().includes(q)) && !(state.skrytZapl && i.platba));
+  const list = viditelne("odb", items);
   rows($("odbBody"), list, (i) => {
-    const tr = el("tr", i.platba ? "zaplaceno" : null); tr.appendChild(el("td", "date", fmtDate(i.due)));
+    const tr = el("tr", i.platba ? "zaplaceno" : null); tr.appendChild(chkCell("odb", i, tr)); tr.appendChild(el("td", "date", fmtDate(i.due)));
     if (both) tr.appendChild(el("td", "muted", FIRMA[i.firma]));
     tr.appendChild(el("td", null, i.name));
     const t = el("td", "typ"); const k = el("span", "key"); k.style.background = i.platba ? PAID : i.kind === "PO" ? "var(--po)" : "var(--ok)"; t.append(k, i.kind === "PO" ? "Po splatnosti · " + daysOverdue(i.due) + " dní" : "Ve splatnosti");
@@ -502,7 +573,10 @@ function renderOdb() {
     return tr;
   }, "Žádné položky neodpovídají filtru.");
   const foot = $("odbFoot"); foot.replaceChildren();
-  if (list.length) { const tr = el("tr"); const a = el("td", null, "Celkem netto (" + list.length + " položek)"); a.colSpan = both ? 4 : 3; tr.append(a, el("td", "num", czk.format(list.reduce((s, i) => s + i.amount, 0)))); foot.appendChild(tr); }
+  if (list.length) { const tr = el("tr"); const a = el("td", null, "Celkem netto (" + list.length + " položek)"); a.colSpan = both ? 5 : 4; tr.append(a, el("td", "num", czk.format(list.reduce((s, i) => s + i.amount, 0)))); foot.appendChild(tr); }
+  const sel = items.filter(i => state.odb.vyber.has(i.key)), sSum = sel.reduce((s, i) => s + i.amount, 0);
+  if (sel.length) { const tr = el("tr", "mezisoucet"); const a = el("td", null, "Mezisoučet zatržených (" + sel.length + ")"); a.colSpan = both ? 5 : 4; tr.append(a, el("td", "num", czk.format(sSum))); foot.appendChild(tr); }
+  selBar("odb", sel, list, czk.format(sSum), null);
 }
 seg("odbFirma", v => { state.odb.firma = v; renderOdb(); });
 seg("odbType", v => { state.odb.type = v; renderOdb(); });
@@ -804,7 +878,7 @@ if (window.DATEC_PORTAL && window.DATEC_PORTAL.maVstupenku()) startApp();
 <script>
 /* ---- verze aplikace: web (tato stránka) × server na VPS (/api/health) ---- */
 (function () {
-  var WEB_VERZE = "1.4.1", WEB_DATUM = "14. 12. 2026";
+  var WEB_VERZE = "1.5.0", WEB_DATUM = "21. 12. 2026";
   var f = document.querySelector('footer.jhn-copyright');
   if (!f) { f = document.createElement('footer'); f.className = 'jhn-copyright'; f.style.cssText = 'margin-top:2rem;padding:1rem 0;text-align:center;font-size:.75rem;opacity:.55'; document.body.appendChild(f); }
   var el = document.createElement('div');
