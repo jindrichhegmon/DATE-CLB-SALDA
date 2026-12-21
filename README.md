@@ -38,6 +38,12 @@ kartou (PRIME VISA → Gestagua, Acosol).
   Gestagua, Acosol 60 dní; Gran Marbella a Vaillant 1 rok), nebo když v období žádná platba není.
 - Seznam dodavatelů, vzory hledání i limity (`limitDni`) jsou v poli `SUBJEKTY` v `src/platby-es.mjs` (změna = nasazení serveru).
 
+Zatrhávání a mezisoučet: v seznamech **Dodavatelé** i **Odběratelé** má každý řádek zatržítko (stačí kliknout kamkoli do řádku),
+v záhlaví tabulky je „zatrhnout vše zobrazené“. Pod tabulkou se ukáže mezisoučet zatržených položek (u dodavatelů výdaje, příjmy a bilance,
+u odběratelů netto), lišta s mezisoučtem zůstává vidět i při posouvání a má tlačítka **Jen zatržené** a **Zrušit zatržení**.
+Do mezisoučtu se počítají zatržené položky ve zvoleném období a firmě, i když je zrovna skrývá hledání nebo filtr. Zatržení si pamatuje
+prohlížeč (localStorage, zvlášť pro dodavatele a odběratele); po zaplacení faktura ze salda zmizí a s ní i její zatržení.
+
 Kalendář plateb: faktury podle splatnosti, trvalé příkazy rozepsané podle frekvence (týdenní, 14 dní, měsíční,
 čtvrtletní, pololetní, roční, jednorázově) do zvoleného období, počínaje dneškem.
 
