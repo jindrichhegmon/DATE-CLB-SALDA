@@ -45,6 +45,8 @@ function vypisyMock(params) {
 const helios = (name) => ({
   async query(sqlText, params) {
     if (/h\.Stav = 0/.test(sqlText)) return name === 'Helios005' ? nezpracovane : [];
+    if (/h\.Stav <> 0/.test(sqlText)) return name === 'Helios005' ? [{ datum: d(-3), vypis: 348, smer: 1, castka: 10800, vs: '1', nazev: 'DROBNY MICHAL' }] : [];
+    if (/FormaUhrady LIKE/.test(sqlText)) return [];
     if (/FROM dbo\.TabPlatTuzRDetail/.test(sqlText)) return name === 'Helios005' ? [{ corg: 300, vs: '2', castka: 129.95, prikaz: 287, datum: d(0), realizovano: true, exportu: 1 }] : [{ corg: 5, vs: '19160850', castka: 13037, prikaz: 148, datum: d(1), realizovano: false, exportu: 0 }];
     if (/FROM dbo\.TabBankVypisR/.test(sqlText)) return name === 'Helios004' ? vypisyMock(params) : [];
     if (/SELECT DB_NAME\(\)/.test(sqlText)) return [{ db: name, server: 'MOCK', login: 'ro' }];

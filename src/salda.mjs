@@ -12,6 +12,10 @@
  *     platba už je na výpisu, ale účetní výpis ještě nezpracovala, takže v TabSaldo faktura pořád svítí jako neuhrazená.
  *     Položka salda se označí `platba` (datum, číslo výpisu), když na nezpracovaném výpisu je pohyb správným směrem
  *     (výdaj u dodavatelů, příjem u odběratelů) se stejnou částkou a se stejným VS (= párovací znak) nebo stejnou protistranou.
+ *   Zpracované, ale nespárované řádky výpisů (jen čtení) – výpis má Stav <> 0, řádek nemá úhradu (TabBankVypisRUhrady) ani účet:
+ *     účetní výpis zpracovala, ale platbu k faktuře nepřiřadila, takže faktura v saldu dál svítí. Položka se označí
+ *     `nesparovano` jen při vysoké pravděpodobnosti: stejná částka a (stejný VS = párovací znak, stejná protistrana, nebo
+ *     u dodavatelů nezaplacená přijatá faktura téže organizace se stejnou částkou a formou úhrady Kartou).
  *   Příkazy k úhradě (jen čtení, jen dodavatelé) – dbo.TabPlatTuz (hlavička) + TabPlatTuzR (řádek, VS) + TabPlatTuzRDetail
  *     (vazba na přijatou fakturu TabDokladyZbozi, IDDokZbo): faktura je v agendě Přijaté faktury zařazená do platebního
  *     příkazu, ale v saldokontu je otevřená, dokud účetní nezpracuje bankovní výpis. Položka salda se označí `prikaz`
@@ -47,6 +51,22 @@ export const NEZPRACOVANE_SQL = `
   WHERE h.Stav = 0 AND r.DatumSplatnosti >= DATEADD(day, -@dni, CAST(GETDATE() AS date))
   ORDER BY r.DatumSplatnosti, h.CisloVypisu`;
 const NEZPRACOVANE_DNI = 120;
+
+/** Řádky už zpracovaných výpisů (Stav <> 0) za posledních @dni dní, které nemají úhradu (párování) ani účetní účet. */
+export const NESPAROVANE_SQL = `
+  SELECT CONVERT(char(10), r.DatumSplatnosti, 23) AS datum, h.CisloVypisu AS vypis, r.KodUctovani AS smer, r.Castka AS castka,
+         LTRIM(RTRIM(ISNULL(r.NazevOrg, N''))) AS nazev, LTRIM(RTRIM(ISNULL(r.VariabilniSymbol, ''))) AS vs
+  FROM dbo.TabBankVypisR r JOIN dbo.TabBankVypisH h ON h.ID = r.IDHlava
+  WHERE h.Stav <> 0 AND r.UcetniUcet IS NULL AND r.DatumSplatnosti >= DATEADD(day, -@dni, CAST(GETDATE() AS date))
+    AND NOT EXISTS (SELECT 1 FROM dbo.TabBankVypisRUhrady u WHERE u.IDRadek = r.ID)
+  ORDER BY r.DatumSplatnosti, h.CisloVypisu`;
+
+/** Nezaplacené přijaté faktury placené kartou (organizace + částka) – kartou se platí bez VS, banka uvádí obchodní název. */
+export const KARTOU_SQL = `
+  SELECT d.CisloOrg AS corg, d.SumaKcPoZao AS castka
+  FROM dbo.TabDokladyZbozi d
+  WHERE d.DruhPohybuZbo = 18 AND d.FormaUhrady LIKE N'Kart%' AND ISNULL(d.SumaUhrad, 0) = 0
+    AND d.DatPorizeni >= DATEADD(day, -@dni, CAST(GETDATE() AS date))`;
 
 /** Faktury přijaté zařazené do tuzemského platebního příkazu za posledních @dni dní (organizace z faktury, VS z řádku příkazu). */
 export const PRIKAZY_SQL = `
@@ -98,22 +118,24 @@ const centy = (v) => Math.round(Math.abs(Number(v) || 0) * 100);
  * Označí položky salda, ke kterým je platba na nezpracovaném výpisu. Každý pohyb z výpisu se použije jen jednou;
  * přednost má shoda VS, pak shoda protistrany. Vrací nové pole (položky se shodou mají `platba`).
  */
-export function oznacPlatby(polozky, pohyby, skupina) {
+export function oznacPlatby(polozky, pohyby, skupina, { pole = 'platba', kartou = null } = {}) {
   const smer = SMER[skupina];
+  const karty = kartou ? new Set(kartou.map(k => String(k.corg) + '|' + centy(k.castka))) : null;
   const volne = pohyby.filter(p => Number(p.smer) === smer).map(p => ({ ...p, c: centy(p.castka), v: vsKey(p.vs) }));
   const out = polozky.map(r => ({ ...r }));
   const prirad = (shoda) => {
     for (const r of out) {
-      if (r.platba || !r.castka || (smer === 1 ? r.castka > 0 : r.castka < 0)) continue; // přeplatky a dobropisy ne
+      if (r.platba || r.nesparovano || !r.castka || (smer === 1 ? r.castka > 0 : r.castka < 0)) continue; // přeplatky a dobropisy ne
       const c = centy(r.castka);
       const i = volne.findIndex(p => p.c === c && shoda(r, p));
       if (i < 0) continue;
       const p = volne.splice(i, 1)[0];
-      r.platba = { datum: p.datum || null, vypis: p.vypis == null ? null : Number(p.vypis), vs: p.vs || null, nazev: p.nazev || null };
+      r[pole] = { datum: p.datum || null, vypis: p.vypis == null ? null : Number(p.vypis), vs: p.vs || null, nazev: p.nazev || null };
     }
   };
   prirad((r, p) => !!p.v && p.v === vsKey(r.parovaci));
   prirad((r, p) => stejnyNazev(r.nazev, p.nazev));
+  if (karty) prirad((r) => karty.has(String(r.corg) + '|' + centy(r.castka)));
   return out;
 }
 
@@ -141,12 +163,20 @@ async function saldo(dbs, skupina) {
     let pohyby = [];
     try { pohyby = await dbs[f.helios].query(NEZPRACOVANE_SQL, { dni: NEZPRACOVANE_DNI }); }
     catch (e) { console.error('[salda] nezpracované výpisy', f.helios, e.originalError?.message || e.message); }
+    let nesparovane = [], kartou = [];
+    try { nesparovane = await dbs[f.helios].query(NESPAROVANE_SQL, { dni: NEZPRACOVANE_DNI }); }
+    catch (e) { console.error('[salda] nespárované řádky výpisů', f.helios, e.originalError?.message || e.message); }
+    if (skupina === SKUPINY.dodavatele) {
+      try { kartou = await dbs[f.helios].query(KARTOU_SQL, { dni: 365 }); }
+      catch (e) { console.error('[salda] faktury kartou', f.helios, e.originalError?.message || e.message); }
+    }
     let prikazy = [];
     if (skupina === SKUPINY.dodavatele) {
       try { prikazy = await dbs[f.helios].query(PRIKAZY_SQL, { dni: PRIKAZY_DNI }); }
       catch (e) { console.error('[salda] příkazy k úhradě', f.helios, e.originalError?.message || e.message); }
     }
-    out[key] = oznacPrikazy(oznacPlatby(polozky, pohyby, skupina), prikazy);
+    const oznacene = oznacPlatby(oznacPlatby(polozky, pohyby, skupina), nesparovane, skupina, { pole: 'nesparovano', kartou });
+    out[key] = oznacPrikazy(oznacene, prikazy);
   }
   return out;
 }
