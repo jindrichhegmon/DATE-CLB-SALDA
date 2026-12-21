@@ -12,6 +12,10 @@
  *     platba už je na výpisu, ale účetní výpis ještě nezpracovala, takže v TabSaldo faktura pořád svítí jako neuhrazená.
  *     Položka salda se označí `platba` (datum, číslo výpisu), když na nezpracovaném výpisu je pohyb správným směrem
  *     (výdaj u dodavatelů, příjem u odběratelů) se stejnou částkou a se stejným VS (= párovací znak) nebo stejnou protistranou.
+ *   Příkazy k úhradě (jen čtení, jen dodavatelé) – dbo.TabPlatTuz (hlavička) + TabPlatTuzR (řádek, VS) + TabPlatTuzRDetail
+ *     (vazba na přijatou fakturu TabDokladyZbozi, IDDokZbo): faktura je v agendě Přijaté faktury zařazená do platebního
+ *     příkazu, ale v saldokontu je otevřená, dokud účetní nezpracuje bankovní výpis. Položka salda se označí `prikaz`
+ *     (číslo a datum příkazu, zda je odeslaný do banky), když se shoduje organizace a VS řádku příkazu = párovací znak.
  *   Trvalé příkazy a pravidelné příjmy – CLB1: dbo.Salda_TrvalePrikazy (sql/001_trvale_prikazy.sql)
  */
 
@@ -43,6 +47,18 @@ export const NEZPRACOVANE_SQL = `
   WHERE h.Stav = 0 AND r.DatumSplatnosti >= DATEADD(day, -@dni, CAST(GETDATE() AS date))
   ORDER BY r.DatumSplatnosti, h.CisloVypisu`;
 const NEZPRACOVANE_DNI = 120;
+
+/** Faktury přijaté zařazené do tuzemského platebního příkazu za posledních @dni dní (organizace z faktury, VS z řádku příkazu). */
+export const PRIKAZY_SQL = `
+  SELECT COALESCE(z.CisloOrg, d.CisloOrg) AS corg, LTRIM(RTRIM(ISNULL(r.VariabilniSymbol, ''))) AS vs, d.Castka AS castka,
+         h.ID AS prikaz, CONVERT(char(10), h.DatumSplatnosti, 23) AS datum, h.Realizovano AS realizovano, h.PocetExportu AS exportu
+  FROM dbo.TabPlatTuzRDetail d
+  JOIN dbo.TabPlatTuzR r ON r.ID = d.IDRadekPP
+  JOIN dbo.TabPlatTuz h ON h.ID = d.IDHlavaPP
+  LEFT JOIN dbo.TabDokladyZbozi z ON z.ID = d.IDDokZbo
+  WHERE h.DatumVystaveni >= DATEADD(day, -@dni, CAST(GETDATE() AS date))
+  ORDER BY h.ID`;
+const PRIKAZY_DNI = 730;
 const SMER = { '110': 1, '210': 2 };
 
 const tpSql = `
@@ -101,6 +117,23 @@ export function oznacPlatby(polozky, pohyby, skupina) {
   return out;
 }
 
+/**
+ * Označí závazky (záporné saldo), které jsou zařazené do platebního příkazu: shoda organizace a VS řádku příkazu
+ * s párovacím znakem. Při víc příkazech na stejnou fakturu platí nejnovější. Vrací nové pole (položky se shodou mají `prikaz`).
+ */
+export function oznacPrikazy(polozky, prikazy) {
+  const mapa = new Map();
+  for (const p of prikazy) {
+    const v = vsKey(p.vs); if (!v || p.corg == null) continue;
+    const k = String(p.corg) + '|' + v, old = mapa.get(k);
+    if (!old || Number(p.prikaz) > Number(old.prikaz)) mapa.set(k, p);
+  }
+  return polozky.map(r => {
+    const p = r.castka < 0 && r.corg != null ? mapa.get(r.corg + '|' + vsKey(r.parovaci)) : null;
+    return p ? { ...r, prikaz: { cislo: Number(p.prikaz), datum: p.datum || null, odeslano: !!(p.realizovano || Number(p.exportu) > 0) } } : { ...r };
+  });
+}
+
 async function saldo(dbs, skupina) {
   const out = {};
   for (const [key, f] of Object.entries(FIRMY)) {
@@ -108,7 +141,12 @@ async function saldo(dbs, skupina) {
     let pohyby = [];
     try { pohyby = await dbs[f.helios].query(NEZPRACOVANE_SQL, { dni: NEZPRACOVANE_DNI }); }
     catch (e) { console.error('[salda] nezpracované výpisy', f.helios, e.originalError?.message || e.message); }
-    out[key] = oznacPlatby(polozky, pohyby, skupina);
+    let prikazy = [];
+    if (skupina === SKUPINY.dodavatele) {
+      try { prikazy = await dbs[f.helios].query(PRIKAZY_SQL, { dni: PRIKAZY_DNI }); }
+      catch (e) { console.error('[salda] příkazy k úhradě', f.helios, e.originalError?.message || e.message); }
+    }
+    out[key] = oznacPrikazy(oznacPlatby(polozky, pohyby, skupina), prikazy);
   }
   return out;
 }

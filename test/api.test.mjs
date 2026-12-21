@@ -17,6 +17,7 @@ function mockDbs() {
       if (/SELECT DB_NAME\(\)/.test(sqlText)) return [{ db: name, server: 'SRV', login: 'ro' }];
       if (/SELECT COUNT\(\*\)/.test(sqlText)) return [{ n: 10, otevrenych: data[params.skupina].length }];
       if (/FROM dbo\.TabBankVypisR/.test(sqlText)) { assert.equal(params.dni, 120); return data.vypisy || []; }
+      if (/FROM dbo\.TabPlatTuzRDetail/.test(sqlText)) { assert.equal(params.dni, 730); return data.prikazy || []; }
       if (/FROM dbo\.TabSaldo/.test(sqlText)) { assert.ok(params && params.skupina, 'skupina jako parametr'); return data[params.skupina] || []; }
       throw new Error('mock ' + name + ': neočekávaný dotaz ' + sqlText);
     },
@@ -47,6 +48,7 @@ function mockDbs() {
       '110': [{ nazev: 'Lékárna Baťov s.r.o.', saldo: -21703.52, splatnost: '2026-09-14', corg: 18, parovaci: '26009' }, { nazev: 'Malá', saldo: -129.95, splatnost: '2026-09-15', corg: 19, parovaci: '1' }],
       '210': [{ nazev: 'Česká správa\nInstitut Zlín', saldo: 1114, splatnost: '2026-07-20', corg: 217, parovaci: null }],
       vypisy: [{ datum: '2026-12-07', vypis: 341, smer: 1, castka: 129.95, vs: '1', nazev: '' }],
+      prikazy: [{ corg: 18, vs: '0026009', castka: 21703.52, prikaz: 286, datum: '2026-12-14', realizovano: true, exportu: 1 }, { corg: 18, vs: '26009', castka: 21703.52, prikaz: 287, datum: '2026-12-21', realizovano: false, exportu: 0 }, { corg: 217, vs: '', castka: 1, prikaz: 1, datum: null, realizovano: false, exportu: 0 }],
     }),
     helios004: helios('Helios004', {
       '110': [],
@@ -75,6 +77,9 @@ test('prehled: saldokonto z Heliosu (110/210, i položky do 500 Kč), TP z CLB1'
   assert.equal(j.faktury.centrum[0].corg, '18');
   assert.equal(j.faktury.centrum[0].parovaci, '26009');
   assert.equal(j.faktury.centrum[0].platba, undefined);
+  assert.deepEqual(j.faktury.centrum[0].prikaz, { cislo: 287, datum: '2026-12-21', odeslano: false }, 'faktura na platebním příkazu (nejnovější)');
+  assert.equal(j.faktury.centrum[1].prikaz, undefined);
+  assert.equal(j.odberatele.centrum[0].prikaz, undefined, 'odběratelé příkazy nečtou');
   assert.deepEqual(j.faktury.centrum[1].platba, { datum: '2026-12-07', vypis: 341, vs: '1', nazev: null }, 'platba na nezpracovaném výpisu');
   assert.equal(j.odberatele.centrum[0].nazev, 'Česká správa — Institut Zlín');
   assert.equal(j.odberatele.datec[0].castka, -1158.84);

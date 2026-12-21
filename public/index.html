@@ -12,14 +12,14 @@
     --bg: #f6f7f4; --card: #ffffff; --ink: #14151a; --ink-2: #565a63; --ink-3: #8a8e97;
     --line: #e2e4dd; --accent: #1f5fb0; --accent-ink: #ffffff;
     --tp: #1f5fb0; --sa: #178f63; --pr: #7a4fd1; --po: #c2410c; --ok: #178f63; --danger: #c62828;
-    --wash-tp: rgba(31,95,176,.10); --wash-sa: rgba(23,143,99,.10); --wash-pr: rgba(122,79,209,.10);
+    --wash-tp: rgba(31,95,176,.10); --wash-sa: rgba(23,143,99,.10); --wash-pr: rgba(122,79,209,.10); --pk: #0e7490; --wash-pk: rgba(14,116,144,.12);
     --warn: #fff7e0; --shadow: 0 10px 32px rgba(0,0,0,.18);
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #101114; --card: #1a1c21; --ink: #f2f3f5; --ink-2: #b9bcc4; --ink-3: #7d818a;
       --line: #2b2e35; --accent: #4f8fe0; --tp: #4f8fe0; --sa: #2fb383; --pr: #a17ff0; --po: #f0774a; --ok: #2fb383;
-      --wash-tp: rgba(79,143,224,.16); --wash-sa: rgba(47,179,131,.16); --wash-pr: rgba(161,127,240,.16); --warn: #2a2513;
+      --wash-tp: rgba(79,143,224,.16); --wash-sa: rgba(47,179,131,.16); --wash-pr: rgba(161,127,240,.16); --pk: #38bdd8; --wash-pk: rgba(56,189,216,.16); --warn: #2a2513;
     }
   }
   * { box-sizing: border-box; }
@@ -84,6 +84,8 @@
   .typ .key { margin-right: 6px; }
   .platba { display: block; font-size: 12px; color: var(--ink-2); white-space: normal; }
   tr.zaplaceno td { background: var(--warn); }
+  tr.naprikazu td { background: var(--wash-pk); }
+  .platba.pk { color: var(--pk); }
   /* ---------- zatrhávání položek a mezisoučet ---------- */
   th.chk, td.chk { width: 30px; padding-right: 0; text-align: center; }
   td.chk input, th.chk input { width: 16px; height: 16px; margin: 1px 0 0; cursor: pointer; accent-color: var(--accent); }
@@ -161,6 +163,7 @@
       <div class="toolbar">
         <div class="seg" id="dodType"><button data-v="all" aria-pressed="true">Vše</button><button data-v="TP" aria-pressed="false">Trvalé příkazy</button><button data-v="SA" aria-pressed="false">Faktury</button><button data-v="PR" aria-pressed="false">Příjmy</button></div>
         <label title="Skryje žlutě označené faktury, jejichž platba je už na bankovním výpisu, který účetní ještě nezpracovala"><input type="checkbox" id="dodSkryt" class="skrytZapl"> Skrýt už zaplacené</label>
+        <label title="Skryje modrozeleně označené faktury, které jsou v Heliosu zařazené do platebního příkazu (označené k platbě)"><input type="checkbox" id="dodSkrytPrikaz"> Skrýt na příkazu k úhradě</label>
         <input type="search" id="dodSearch" class="grow" placeholder="Hledat dodavatele…" aria-label="Hledat">
       </div>
       <div class="table-scroll"><table><thead><tr><th class="chk"><input type="checkbox" id="dodAll" title="Zatrhnout / odtrhnout všechny zobrazené položky" aria-label="Zatrhnout vše"></th><th>Splatnost</th><th class="firmCol">Firma</th><th>Položka</th><th>Typ</th><th class="num">Částka</th></tr></thead><tbody id="dodBody"></tbody><tfoot id="dodFoot"></tfoot></table></div>
@@ -224,7 +227,7 @@
     </div>
   </section>
 
-  <footer class="foot">Zdroj: Helios (Helios005 = Centrum, Helios004 = Datec) – saldokonto dodavatelů (skupina 110) a odběratelů (skupina 210) z tabulky TabSaldo, neuhrazené položky bez ohledu na výši; žlutě podbarvené položky mají platbu na bankovním výpisu, který účetní v Heliosu ještě nezpracovala; trvalé příkazy v tabulce Salda_TrvalePrikazy (CLB1). Data se načítají přímo z databází při každém otevření a obnovení.</footer>
+  <footer class="foot">Zdroj: Helios (Helios005 = Centrum, Helios004 = Datec) – saldokonto dodavatelů (skupina 110) a odběratelů (skupina 210) z tabulky TabSaldo, neuhrazené položky bez ohledu na výši; žlutě podbarvené položky mají platbu na bankovním výpisu, který účetní v Heliosu ještě nezpracovala; modrozeleně podbarvené faktury dodavatelů jsou zařazené do platebního příkazu (TabPlatTuz, označené k platbě v Přijatých fakturách); trvalé příkazy v tabulce Salda_TrvalePrikazy (CLB1). Data se načítají přímo z databází při každém otevření a obnovení.</footer>
 </div>
 
 <script>
@@ -241,6 +244,9 @@ const pocet = (n, a, b, c) => n + " " + (n === 1 ? a : n >= 2 && n <= 4 ? b : c)
 /* platba je už na bankovním výpisu, ale účetní výpis v Heliosu ještě nezpracovala (viz src/salda.mjs: oznacPlatby) */
 const platbaText = (p, prijem) => (prijem ? "Platba přišla " : "Platba nejspíš odešla ") + fmtDate(p.datum) + (p.vypis != null ? " (výpis č. " + p.vypis + ")" : "") + ", výpis zatím není zpracovaný";
 const platbaTitle = "Na bankovním výpisu je pohyb se stejnou částkou a stejným VS nebo protistranou. Účetní ho v Heliosu ještě nezpracovala, proto je položka v saldokontu pořád otevřená.";
+/* faktura je v Heliosu zařazená do platebního příkazu (označená k platbě), viz src/salda.mjs: oznacPrikazy */
+const prikazText = (p) => "Na příkazu k úhradě č. " + p.cislo + (p.datum ? " k " + fmtDate(p.datum) : "") + (p.odeslano ? ", odeslaný do banky" : ", zatím neodeslaný do banky");
+const prikazTitle = "Faktura je v agendě Přijaté faktury zařazená do platebního příkazu. V saldokontu zůstane otevřená, dokud účetní nezpracuje bankovní výpis s touto platbou.";
 const KIND = { TP: { label: "Trvalý příkaz", color: "var(--tp)" }, SA: { label: "Faktura", color: "var(--sa)" }, PR: { label: "Příjem", color: "var(--pr)" } };
 
 const czk = new Intl.NumberFormat("cs-CZ", { style: "currency", currency: "CZK", minimumFractionDigits: 0, maximumFractionDigits: 2 });
@@ -327,7 +333,8 @@ const state = {
   tab: "dod",
   data: null,          // { faktury, odberatele, tp, generovano }
   loadedAt: null,
-  skrytZapl: store.get("salda.skrytZapl") === "1",  // zatržítko „Skrýt už zaplacené“ (sdílí Dodavatelé i Odběratelé)
+  skrytZapl: store.get("salda.skrytZapl") === "1",
+  skrytPrikaz: store.get("salda.skrytPrikaz") === "1",  // zatržítko „Skrýt na příkazu k úhradě“ (jen Dodavatelé)  // zatržítko „Skrýt už zaplacené“ (sdílí Dodavatelé i Odběratelé)
   dod: { firma: "centrum", preset: "m2", from: null, to: null, type: "all", q: "", vyber: nactiVyber("dod"), jenVybrane: false },
   odb: { firma: "centrum", noIns: false, from: null, to: null, type: "all", q: "", vyber: nactiVyber("odb"), jenVybrane: false },
   tp: { firma: "centrum", editing: null, adding: null, confirm: null, busy: false }
@@ -399,7 +406,7 @@ const RENDER = { dod: () => renderDod(), odb: () => renderOdb() };
 function viditelne(sekce, items) {
   const st = state[sekce], q = st.q.trim().toLowerCase();
   for (const i of items) i.key = klicPolozky(i);
-  return items.filter(i => (st.type === "all" || i.kind === st.type) && (!q || i.name.toLowerCase().includes(q)) && !(state.skrytZapl && i.platba) && (!st.jenVybrane || st.vyber.has(i.key)));
+  return items.filter(i => (st.type === "all" || i.kind === st.type) && (!q || i.name.toLowerCase().includes(q)) && !(state.skrytZapl && i.platba) && !(sekce === "dod" && state.skrytPrikaz && i.prikaz && !i.platba) && (!st.jenVybrane || st.vyber.has(i.key)));
 }
 function chkCell(sekce, i, tr) {
   const td = el("td", "chk"), c = el("input"); c.type = "checkbox"; c.checked = state[sekce].vyber.has(i.key);
@@ -454,7 +461,7 @@ function dodItems() {
   for (const f of firms) {
     for (const r of (d.faktury && d.faktury[f]) || []) {
       if (!r.splatnost || !r.castka || r.splatnost < from || r.splatnost > to) continue;
-      out.push({ kind: "SA", name: r.nazev, amount: Math.abs(r.castka), due: r.splatnost, firma: f, freq: "", platba: r.platba || null, ref: (r.corg || "") + "/" + (r.parovaci || r.nazev) });
+      out.push({ kind: "SA", name: r.nazev, amount: Math.abs(r.castka), due: r.splatnost, firma: f, freq: "", platba: r.platba || null, prikaz: r.prikaz || null, ref: (r.corg || "") + "/" + (r.parovaci || r.nazev) });
     }
     for (const r of (d.tp && d.tp[f]) || []) {
       if (!r.castka) continue;
@@ -472,6 +479,8 @@ function renderDod() {
   const paid = items.filter(i => i.platba), paidSum = paid.reduce((s, i) => s + i.amount, 0);
   tiles.appendChild(tile("Celkem k úhradě", czk0.format(total), (cnt("TP") + cnt("SA")) + " položek v období" + (paid.length ? " · z toho " + czk0.format(paidSum) + " nejspíš už zaplaceno" : ""), { hero: true }));
   if (paid.length) tiles.appendChild(tile("Nejspíš zaplaceno", czk0.format(paidSum), pocet(paid.length, "faktura", "faktury", "faktur") + " · výpis zatím není zpracovaný", { color: PAID }));
+  const onPk = items.filter(i => i.prikaz && !i.platba);
+  if (onPk.length) tiles.appendChild(tile("Na příkazu k úhradě", czk0.format(onPk.reduce((s, i) => s + i.amount, 0)), pocet(onPk.length, "faktura", "faktury", "faktur") + " označeno k platbě v Heliosu", { color: "var(--pk)" }));
   tiles.appendChild(tile("Trvalé příkazy", czk0.format(tp), cnt("TP") + " položek · " + pct(tp, total), { color: KIND.TP.color }));
   tiles.appendChild(tile("Faktury", czk0.format(sa), cnt("SA") + " položek · " + pct(sa, total), { color: KIND.SA.color }));
   if (cnt("PR")) { const bil = pr - total; tiles.appendChild(tile("Pravidelné příjmy", "+" + czk0.format(pr), cnt("PR") + " položek · bilance " + (bil >= 0 ? "+" : "") + czk0.format(bil), { color: KIND.PR.color })); }
@@ -492,11 +501,12 @@ function renderDod() {
   for (const th of document.querySelectorAll("#tab-dod .firmCol")) th.hidden = !both;
   const list = viditelne("dod", items);
   rows($("dodBody"), list, (i) => {
-    const tr = el("tr", i.platba ? "zaplaceno" : null); tr.appendChild(chkCell("dod", i, tr)); tr.appendChild(el("td", "date", fmtDate(i.due)));
+    const tr = el("tr", i.platba ? "zaplaceno" : i.prikaz ? "naprikazu" : null); tr.appendChild(chkCell("dod", i, tr)); tr.appendChild(el("td", "date", fmtDate(i.due)));
     if (both) tr.appendChild(el("td", "muted", FIRMA[i.firma]));
     const n = el("td", null, i.name); if (i.freq) n.appendChild(el("span", "muted", " · " + i.freq)); tr.appendChild(n);
     const t = el("td", "typ"); const k = el("span", "key"); k.style.background = i.platba ? PAID : KIND[i.kind].color; t.append(k, KIND[i.kind].label);
     if (i.platba) { const p = el("span", "platba", platbaText(i.platba, false)); p.title = platbaTitle; t.appendChild(p); }
+    if (i.prikaz && !i.platba) { k.style.background = "var(--pk)"; const p = el("span", "platba pk", prikazText(i.prikaz)); p.title = prikazTitle; t.appendChild(p); }
     tr.appendChild(t);
     tr.appendChild(el("td", "num" + (i.kind === "PR" ? " inc" : ""), (i.kind === "PR" ? "+" : "") + czk.format(i.amount)));
     return tr;
@@ -527,6 +537,8 @@ for (const c of document.querySelectorAll(".skrytZapl")) {
     renderDod(); renderOdb();
   });
 }
+$("dodSkrytPrikaz").checked = state.skrytPrikaz;
+$("dodSkrytPrikaz").addEventListener("change", e => { state.skrytPrikaz = e.target.checked; store.set("salda.skrytPrikaz", state.skrytPrikaz ? "1" : "0"); renderDod(); });
 for (const id of ["dodFrom", "dodTo"]) $(id).addEventListener("change", () => { const f = $("dodFrom").value, t = $("dodTo").value; if (!f || !t || f > t) return; state.dod.from = f; state.dod.to = t; for (const b of document.querySelectorAll("#dodRange button")) b.setAttribute("aria-pressed", "false"); renderDod(); });
 
 /* ===================== Odběratelé ===================== */
@@ -878,7 +890,7 @@ if (window.DATEC_PORTAL && window.DATEC_PORTAL.maVstupenku()) startApp();
 <script>
 /* ---- verze aplikace: web (tato stránka) × server na VPS (/api/health) ---- */
 (function () {
-  var WEB_VERZE = "1.5.0", WEB_DATUM = "21. 12. 2026";
+  var WEB_VERZE = "1.6.0", WEB_DATUM = "21. 12. 2026";
   var f = document.querySelector('footer.jhn-copyright');
   if (!f) { f = document.createElement('footer'); f.className = 'jhn-copyright'; f.style.cssText = 'margin-top:2rem;padding:1rem 0;text-align:center;font-size:.75rem;opacity:.55'; document.body.appendChild(f); }
   var el = document.createElement('div');
