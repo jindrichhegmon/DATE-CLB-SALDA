@@ -39,3 +39,18 @@ test('nazevKey bez titulů, právních forem a diakritiky', () => {
   assert.equal(nazevKey('Kvasar, spol. s r.o.'), nazevKey('KVASAR, SPOL. S R. O.'));
   assert.equal(nazevKey('Ing. Jindřich Hegmon'), 'JINDRICHHEGMON');
 });
+
+test('oznacPrikazy: faktura na platebním příkazu – organizace + VS, jen závazky, nejnovější příkaz', async () => {
+  const { oznacPrikazy } = await import('../src/salda.mjs');
+  const pol = (corg, castka, parovaci) => ({ nazev: 'X', corg, castka, parovaci, splatnost: '2026-12-23' });
+  const out = oznacPrikazy([pol('11', -12049.01, '5302196127'), pol('11', -2009.21, '999'), pol('82', 3575, '1281747631'), pol('36', -6302, '2126018098')], [
+    { corg: 11, vs: '5302196127', prikaz: 280, datum: '2026-12-01', realizovano: true, exportu: 1 },
+    { corg: 11, vs: '5302196127', prikaz: 287, datum: '2026-12-21', realizovano: false, exportu: 1 },
+    { corg: 82, vs: '1281747631', prikaz: 282, datum: '2026-11-16', realizovano: true, exportu: 1 },
+    { corg: 99, vs: '2126018098', prikaz: 287, datum: '2026-12-21', realizovano: true, exportu: 1 },
+  ]);
+  assert.deepEqual(out[0].prikaz, { cislo: 287, datum: '2026-12-21', odeslano: true });
+  assert.equal(out[1].prikaz, undefined, 'jiný VS');
+  assert.equal(out[2].prikaz, undefined, 'přeplatek (kladné saldo) se neoznačuje');
+  assert.equal(out[3].prikaz, undefined, 'jiná organizace');
+});
